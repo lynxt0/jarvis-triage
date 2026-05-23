@@ -35,3 +35,13 @@ def test_execute_skips_if_project_exists(fake_vault: Path) -> None:
 def test_execute_rejects_path_traversal(fake_vault: Path) -> None:
     with pytest.raises(ValueError, match="invalid"):
         execute({"title": "../escape"}, fake_vault)
+
+
+def test_execute_rejects_single_dot(fake_vault: Path) -> None:
+    with pytest.raises(ValueError, match="invalid"):
+        execute({"title": "."}, fake_vault)
+
+
+def test_execute_rejects_null_byte(fake_vault: Path) -> None:
+    with pytest.raises(ValueError, match="invalid"):
+        execute({"title": "ok\x00name"}, fake_vault)

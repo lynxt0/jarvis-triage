@@ -8,7 +8,7 @@ from typing import Any
 
 def execute(proposal: dict[str, Any], vault: Path) -> None:
     title = proposal["title"].strip()
-    if not title or "/" in title or ".." in title:
+    if not title or title in (".", "..") or "/" in title or ".." in title or "\x00" in title:
         raise ValueError(f"invalid project title: {title!r}")
     project_dir = vault / "10_Projects" / title
     if project_dir.exists():

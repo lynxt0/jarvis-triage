@@ -7,6 +7,11 @@ ROOT="$(dirname "$SCRIPT_DIR")"
 source "$ROOT/etc/config.sh"
 mkdir -p "$JARVIS_INBOX" "$JARVIS_PROCESSED" "$JARVIS_PENDING" "$JARVIS_LOGS" "$JARVIS_RUN"
 
+if [[ ! -f "$JARVIS_SKILL_FILE" ]]; then
+  echo "[triage] ERROR: skill file not found at $JARVIS_SKILL_FILE" >&2
+  exit 1
+fi
+
 LOCK="$JARVIS_RUN/triage.lock"
 exec 9>"$LOCK"
 if ! flock -n 9; then
@@ -35,8 +40,11 @@ $body" | claude -p \
        --permission-mode acceptEdits \
        --allowedTools "Read Write"
   then
-    mv "$capture" "$JARVIS_PROCESSED/"
-    echo "[triage] OK $filename"
+    if mv "$capture" "$JARVIS_PROCESSED/" 2>/dev/null; then
+      echo "[triage] OK $filename"
+    else
+      echo "[triage] WARN mv failed for $filename — may double-process next tick" >&2
+    fi
   else
     echo "[triage] FAIL $filename — leaving in inbox for retry" >&2
   fi

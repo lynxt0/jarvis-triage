@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(dirname "$SCRIPT_DIR")"
+# shellcheck disable=SC1091
+source "$ROOT/etc/config.sh"
+mkdir -p "$JARVIS_LOGS" "$JARVIS_RUN"
+exec "$JARVIS_PYTHON" -m jarvis.execute "$@"

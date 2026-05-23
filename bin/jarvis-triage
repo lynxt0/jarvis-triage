@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Per-capture Haiku triage. Idempotent: re-running on the same vault is safe.
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(dirname "$SCRIPT_DIR")"
+# shellcheck disable=SC1091
+source "$ROOT/etc/config.sh"
+mkdir -p "$JARVIS_INBOX" "$JARVIS_PROCESSED" "$JARVIS_PENDING" "$JARVIS_LOGS" "$JARVIS_RUN"
+
+LOCK="$JARVIS_RUN/triage.lock"
+exec 9>"$LOCK"
+if ! flock -n 9; then
+  echo "[triage] another run in progress, exiting" >&2
+  exit 0
+fi
+
+shopt -s nullglob
+captures=("$JARVIS_INBOX"/*.md)
+if [ ${#captures[@]} -eq 0 ]; then
+  exit 0
+fi
+
+for capture in "${captures[@]}"; do
+  filename="$(basename "$capture")"
+  body="$(cat "$capture")"
+  echo "[triage] processing $filename"
+  # Pass the prompt via stdin to avoid the argument parser misreading YAML '---' as a flag separator.
+  if printf '%s\n' "Classify this capture and write a proposal file. The capture filename is: $filename
+(Use this exact filename as the source_capture frontmatter value.)
+Capture content follows:
+
+$body" | claude -p \
+       --model "$JARVIS_HAIKU_MODEL" \
+       --append-system-prompt "$(cat "$JARVIS_SKILL_FILE")" \
+       --permission-mode acceptEdits \
+       --allowedTools "Read Write"
+  then
+    mv "$capture" "$JARVIS_PROCESSED/"
+    echo "[triage] OK $filename"
+  else
+    echo "[triage] FAIL $filename — leaving in inbox for retry" >&2
+  fi
+done

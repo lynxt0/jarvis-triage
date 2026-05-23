@@ -25,5 +25,5 @@ REJECTED: Path = PROPOSALS / "Rejected"
 LOGS: Path = ROOT / "logs"
 RUN: Path = ROOT / "run"
 
-CAPTURE_PORT: int = int(os.environ.get("JARVIS_CAPTURE_PORT", "5577"))
-HAIKU_MODEL: str = os.environ.get("JARVIS_HAIKU_MODEL", "claude-haiku-4-5-20251001")
+CAPTURE_PORT: int = int(os.environ.get("JARVIS_CAPTURE_PORT") or "5577")
+HAIKU_MODEL: str = os.environ.get("JARVIS_HAIKU_MODEL") or "claude-haiku-4-5-20251001"

@@ -40,3 +40,17 @@ def test_dump_proposal_roundtrip(tmp_path: Path) -> None:
     assert meta["type"] == "task"
     assert meta["title"] == "fix bike"
     assert "fix bike" in body
+
+
+def test_load_proposal_empty_frontmatter_raises(tmp_path: Path) -> None:
+    path = tmp_path / "p.md"
+    path.write_text("---\n---\nbody only\n")
+    with pytest.raises(ValueError, match="empty"):
+        load_proposal(path)
+
+
+def test_load_proposal_invalid_yaml_raises_valueerror(tmp_path: Path) -> None:
+    path = tmp_path / "p.md"
+    path.write_text("---\ntype: [unclosed\n---\nbody\n")
+    with pytest.raises(ValueError, match="invalid YAML"):
+        load_proposal(path)

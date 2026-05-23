@@ -24,6 +24,20 @@ def make_filename(captured_at: datetime, slug: str) -> str:
     return f"{captured_at.strftime('%Y-%m-%d-%H%M')}-{slug}.md"
 
 
+def _unique_path(directory: Path, filename: str) -> Path:
+    """Return a non-existing path in `directory`, appending -2, -3, ... before the .md extension on collision."""
+    target = directory / filename
+    if not target.exists():
+        return target
+    stem, suffix = target.stem, target.suffix
+    n = 2
+    while True:
+        candidate = directory / f"{stem}-{n}{suffix}"
+        if not candidate.exists():
+            return candidate
+        n += 1
+
+
 def write_capture(
     text: str,
     source: str,
@@ -37,14 +51,14 @@ def write_capture(
     slug = slugify(text)
     filename = make_filename(captured_at, slug)
     config.INBOX.mkdir(parents=True, exist_ok=True)
-    target = config.INBOX / filename
+    target = _unique_path(config.INBOX, filename)
     metadata: dict[str, Any] = {
         "captured_at": captured_at.isoformat(),
         "source": source,
     }
-    if url:
+    if url is not None:
         metadata["url"] = url
-    if selected_text:
+    if selected_text is not None:
         metadata["selected_text"] = selected_text
     dump_proposal(target, metadata, text + "\n")
     return target

@@ -36,3 +36,19 @@ def test_write_capture_with_url_includes_url_field(fake_vault: Path) -> None:
     path = write_capture(text="Karpathy LLM wiki", source="bookmarklet", url="https://example.com/x")
     contents = path.read_text()
     assert "url: https://example.com/x" in contents
+
+
+def test_slugify_returns_untitled_for_all_punctuation() -> None:
+    assert slugify("!!!") == "untitled"
+    assert slugify("") == "untitled"
+
+
+def test_write_capture_handles_same_minute_collision(fake_vault: Path) -> None:
+    ts = datetime(2026, 5, 23, 14, 32, tzinfo=timezone.utc)
+    a = write_capture(text="oat milk", source="zsh", captured_at=ts)
+    b = write_capture(text="oat milk", source="zsh", captured_at=ts)
+    c = write_capture(text="oat milk", source="zsh", captured_at=ts)
+    assert a.name == "2026-05-23-1432-oat-milk.md"
+    assert b.name == "2026-05-23-1432-oat-milk-2.md"
+    assert c.name == "2026-05-23-1432-oat-milk-3.md"
+    assert a.exists() and b.exists() and c.exists()

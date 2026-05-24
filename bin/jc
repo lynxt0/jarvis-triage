@@ -4,16 +4,18 @@
 
 jc() {
   local text="$*"
-  if [[ -z "$text" ]]; then
+  if [[ -z "${text//[[:space:]]/}" ]]; then
     echo "usage: jc <text>" >&2
     return 1
   fi
-  # shellcheck disable=SC1091
-  source "$HOME/jarvis/etc/config.sh"
-  "$JARVIS_PYTHON" -c "
+  (
+    # shellcheck disable=SC1091
+    source "$HOME/jarvis/etc/config.sh"
+    "$JARVIS_PYTHON" -c "
 import sys
 from jarvis.capture import write_capture
 path = write_capture(text=sys.argv[1], source='zsh')
 print(f'captured -> {path.name}')
 " "$text"
+  )
 }

@@ -4,6 +4,7 @@ After=default.target
 
 [Service]
 Type=simple
+ExecStartPre=/bin/mkdir -p %h/jarvis/logs
 ExecStart=%h/jarvis/bin/jarvis-capture-url
 Restart=on-failure
 RestartSec=5

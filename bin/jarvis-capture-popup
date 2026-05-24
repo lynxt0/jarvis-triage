@@ -7,7 +7,7 @@ ROOT="$(dirname "$SCRIPT_DIR")"
 source "$ROOT/etc/config.sh"
 
 text="$(zenity --entry --title="Jarvis capture" --text="What's the thought?" --width=520 2>/dev/null || true)"
-if [ -z "${text// /}" ]; then
+if [[ -z "${text//[[:space:]]/}" ]]; then
   exit 0
 fi
 "$JARVIS_PYTHON" -c "

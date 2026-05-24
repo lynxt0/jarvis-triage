@@ -13,6 +13,8 @@ def execute(proposal: dict[str, Any], vault: Path) -> None:
     cmd = [
         "gcalcli",
         "add",
+        "--noprompt",
+        "--calendar", "ratterycaleb@gmail.com",
         "--title", str(title),
         "--when", str(when),
         "--duration", str(duration),
@@ -20,6 +22,9 @@ def execute(proposal: dict[str, Any], vault: Path) -> None:
     location = proposal.get("location")
     if location:
         cmd += ["--where", str(location)]
+    description = proposal.get("description") or proposal.get("body")
+    if description:
+        cmd += ["--description", str(description)]
     result = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise RuntimeError(f"gcalcli failed (exit {result.returncode}): {result.stderr.strip()}")

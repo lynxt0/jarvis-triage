@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# One-shot environment check. Exit 0 if all green, 1 if any red.
+set -uo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(dirname "$SCRIPT_DIR")"
+# shellcheck disable=SC1091
+source "$ROOT/etc/config.sh"
+
+errors=0
+ok()    { printf '  \033[32m✓\033[0m %s\n' "$1"; }
+warn()  { printf '  \033[33m!\033[0m %s\n' "$1"; }
+fail()  { printf '  \033[31m✗\033[0m %s\n' "$1"; errors=$((errors+1)); }
+
+echo "== Tools =="
+command -v claude    >/dev/null && ok "claude CLI present" || fail "claude CLI missing"
+command -v gcalcli   >/dev/null && ok "gcalcli present"    || fail "gcalcli missing"
+command -v zenity    >/dev/null && ok "zenity present"     || fail "zenity missing"
+command -v python3   >/dev/null && ok "python3 present"    || fail "python3 missing"
+[ -x "$JARVIS_PYTHON" ]         && ok "venv python found"  || fail "venv missing at $JARVIS_VENV (run: python3 -m venv $JARVIS_VENV && $JARVIS_VENV/bin/pip install -e $JARVIS_ROOT)"
+
+echo "== Auth =="
+if gcalcli list >/dev/null 2>&1; then ok "gcalcli authenticated"; else fail "gcalcli not authenticated — run 'gcalcli init'"; fi
+
+echo "== Paths =="
+for p in "$JARVIS_VAULT" "$JARVIS_INBOX" "$JARVIS_PROCESSED" "$JARVIS_PENDING" "$JARVIS_DONE" "$JARVIS_FAILED" "$JARVIS_REJECTED" "$JARVIS_LOGS" "$JARVIS_RUN"; do
+  [ -d "$p" ] && ok "exists: $p" || fail "missing: $p"
+done
+[ -f "$JARVIS_SKILL_FILE" ] && ok "triage skill present" || fail "missing: $JARVIS_SKILL_FILE"
+
+echo "== Cron =="
+if crontab -l 2>/dev/null | grep -q jarvis; then ok "cron entries installed"; else warn "no jarvis entries in crontab (install later)"; fi
+
+echo "== Listener =="
+if systemctl --user is-active jarvis-capture-url.service >/dev/null 2>&1; then
+  ok "capture-url listener active"
+else
+  warn "capture-url listener not active (systemctl --user start jarvis-capture-url)"
+fi
+
+echo "== Locks =="
+for lock in "$JARVIS_RUN"/*.lock; do
+  [ -e "$lock" ] || continue
+  if fuser "$lock" >/dev/null 2>&1; then
+    warn "lock held: $lock (active process)"
+  else
+    warn "stale lock: $lock"
+  fi
+done
+
+echo "== Quarantine =="
+failed_count=$(find "$JARVIS_FAILED" -maxdepth 1 -name '*.md' ! -name '*.error.md' 2>/dev/null | wc -l)
+if [ "$failed_count" -gt 0 ]; then
+  warn "$failed_count item(s) in Failed/ — review Triage Queue"
+else
+  ok "no failed proposals"
+fi
+
+echo
+if [ $errors -gt 0 ]; then
+  echo "$errors errors — see above" >&2
+  exit 1
+fi
+echo "All green."

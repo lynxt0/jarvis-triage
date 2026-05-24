@@ -1,0 +1,8 @@
+# Jarvis — Phase 1 triage pipeline
+# Re-install with:  crontab ~/jarvis/etc/crontab.txt
+# Path needed so cron can find python3, claude, gcalcli
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/caleb/.local/bin:/home/caleb/.nvm/versions/node/v24.15.0/bin
+
+*/10 * * * *  /home/caleb/jarvis/bin/jarvis-triage   >> /home/caleb/jarvis/logs/triage.log  2>&1
+*/10 * * * *  sleep 30 && /home/caleb/jarvis/bin/jarvis-execute >> /home/caleb/jarvis/logs/execute.log 2>&1

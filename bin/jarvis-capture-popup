@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Pops a zenity entry; writes a capture if non-empty.
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(dirname "$SCRIPT_DIR")"
+# shellcheck disable=SC1091
+source "$ROOT/etc/config.sh"
+
+text="$(zenity --entry --title="Jarvis capture" --text="What's the thought?" --width=520 2>/dev/null || true)"
+if [ -z "${text// /}" ]; then
+  exit 0
+fi
+"$JARVIS_PYTHON" -c "
+import sys
+from jarvis.capture import write_capture
+path = write_capture(text=sys.argv[1], source='popup')
+" "$text"
+notify-send -t 2000 "Jarvis" "Captured: $text" 2>/dev/null || true

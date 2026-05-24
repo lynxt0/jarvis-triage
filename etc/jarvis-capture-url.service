@@ -1,0 +1,14 @@
+[Unit]
+Description=Jarvis bookmarklet capture listener
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=%h/jarvis/bin/jarvis-capture-url
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:%h/jarvis/logs/capture-url.log
+StandardError=append:%h/jarvis/logs/capture-url.log
+
+[Install]
+WantedBy=default.target

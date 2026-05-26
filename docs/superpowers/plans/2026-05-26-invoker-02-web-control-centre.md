@@ -459,12 +459,32 @@ from invoker.db.migrations import apply_schema
 from invoker.kernel import ledger
 
 
+from invoker.kernel.contract import Budget, Contract
+from invoker.kernel.queue import enqueue
+
+
+def _contract(id_: str = "t1") -> Contract:
+    return Contract(
+        id=id_,
+        parent_id=None,
+        project_id="invoker-build",
+        goal=f"goal {id_}",
+        success_criteria=[],
+        tier_ceiling=2,
+        budget=Budget(max_usd=1.0, max_turns=3, max_wallclock_s=60),
+        allowed_tools=[],
+        handler="noop",
+    )
+
+
 async def test_audit_invokes_registered_listener(invoker_root: Path) -> None:
     await apply_schema()
     (invoker_root / "etc" / "budgets.toml").write_text(
         "[caps]\n[rate_limits]\n[pricing]\n", encoding="utf-8"
     )
     ledger.reload()
+    # events.task_id has a FK on tasks(id) — seed the row first.
+    await enqueue(_contract("t1"))
 
     received: list[dict] = []
 
@@ -488,6 +508,7 @@ async def test_listener_exception_does_not_break_audit(invoker_root: Path) -> No
         "[caps]\n[rate_limits]\n[pricing]\n", encoding="utf-8"
     )
     ledger.reload()
+    await enqueue(_contract("t1"))
 
     async def boom(event: dict) -> None:
         raise RuntimeError("listener exploded")
@@ -3572,49 +3593,88 @@ git commit -m "feat(web): /archives table with cursor pagination + status/agent 
 
 Create `/home/caleb/invoker/tests/web/test_sse.py`:
 
+> **Note (corrected from original plan):** `httpx.ASGITransport` buffers
+> streaming responses to completion before returning, which deadlocks any
+> unbounded SSE generator. The test below uses a real `uvicorn.Server` on
+> an ephemeral loopback port and captures the server's event loop so that
+> `broker.publish()` lands on the same loop that owns the subscriber queue.
+
 ```python
 """GET /events — SSE stream of broker events with HTMX-compatible `event:` framing."""
 
 from __future__ import annotations
 
 import asyncio
+import socket
 from pathlib import Path
 
 import httpx
+import uvicorn
 
+from invoker.web.app import create_app
 from invoker.web.broker import EventBroker
 
 
-async def test_sse_stream_emits_published_events(seeded_root: Path) -> None:
-    from invoker.web.app import create_app
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
+
+async def test_sse_stream_emits_published_events(seeded_root: Path) -> None:
     broker = EventBroker()
     app = create_app(broker=broker)
-    transport = httpx.ASGITransport(app=app)
 
-    async with httpx.AsyncClient(transport=transport, base_url="http://test", timeout=2.0) as client:
+    server_loop: asyncio.AbstractEventLoop | None = None
 
-        async def publish_later() -> None:
-            await asyncio.sleep(0.05)
-            await broker.publish({"event_type": "task.started", "task_id": "t1", "payload": {}})
-            await asyncio.sleep(0.02)
-            await broker.publish({"event_type": "task.done", "task_id": "t1", "payload": {}})
+    @app.get("/__loop__")
+    async def _loop():  # capture the server's loop for cross-loop publish
+        nonlocal server_loop
+        server_loop = asyncio.get_running_loop()
+        return {"ok": True}
 
-        publisher = asyncio.create_task(publish_later())
+    port = _free_port()
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(config)
+    serve_task = asyncio.create_task(server.serve())
+    # wait for startup
+    for _ in range(50):
+        if server.started:
+            break
+        await asyncio.sleep(0.02)
 
-        received_event_lines: list[str] = []
-        async with client.stream("GET", "/events") as resp:
-            assert resp.status_code == 200
-            assert resp.headers["content-type"].startswith("text/event-stream")
-            async for line in resp.aiter_lines():
-                if line.startswith("event:"):
-                    received_event_lines.append(line.strip())
-                if len(received_event_lines) >= 2:
-                    break
+    try:
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=2.0) as client:
+            await client.get("/__loop__")
+            assert server_loop is not None
 
-        await publisher
-        assert "event: task.started" in received_event_lines
-        assert "event: task.done" in received_event_lines
+            async def publish_on_server_loop(event: dict) -> None:
+                fut = asyncio.run_coroutine_threadsafe(broker.publish(event), server_loop)
+                await asyncio.wrap_future(fut)
+
+            async def publish_later() -> None:
+                await asyncio.sleep(0.05)
+                await publish_on_server_loop({"event_type": "task.started", "task_id": "t1", "payload": {}})
+                await asyncio.sleep(0.02)
+                await publish_on_server_loop({"event_type": "task.done", "task_id": "t1", "payload": {}})
+
+            publisher = asyncio.create_task(publish_later())
+            received_event_lines: list[str] = []
+            async with client.stream("GET", "/events") as resp:
+                assert resp.status_code == 200
+                assert resp.headers["content-type"].startswith("text/event-stream")
+                async for line in resp.aiter_lines():
+                    if line.startswith("event:"):
+                        received_event_lines.append(line.strip())
+                    if len(received_event_lines) >= 2:
+                        break
+
+            await publisher
+            assert "event: task.started" in received_event_lines
+            assert "event: task.done" in received_event_lines
+    finally:
+        server.should_exit = True
+        await serve_task
 ```
 
 - [ ] **Step 2: Run test to verify it fails**

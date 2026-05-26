@@ -58,3 +58,80 @@ def test_load_pending_items_sorted_by_filename(tmp_path: Path) -> None:
     items = load_pending_items(pending)
     assert items[0].filename == "2026-05-25-task-a.md"
     assert items[1].filename == "2026-05-26-task-b.md"
+
+
+from jarvis.batch_triage import pre_filter, read_memory, seed_triage_rules
+
+
+def test_pre_filter_splits_on_threshold(tmp_path: Path) -> None:
+    items = [
+        PendingItem(Path("a.md"), {"confidence": 0.75, "type": "task", "title": "foo"}, ""),
+        PendingItem(Path("b.md"), {"confidence": 0.45, "type": "task", "title": "bar"}, ""),
+        PendingItem(Path("c.md"), {"confidence": 0.60, "type": "task", "title": "baz"}, ""),
+    ]
+    sonnet_pile, ask_pile = pre_filter(items)
+    assert len(sonnet_pile) == 2  # 0.75 and 0.60 both pass (>= threshold)
+    assert len(ask_pile) == 1    # 0.45 fails
+    assert ask_pile[0].filename == "b.md"
+
+
+def test_pre_filter_all_high_confidence(tmp_path: Path) -> None:
+    items = [PendingItem(Path("a.md"), {"confidence": 0.9, "type": "task", "title": "x"}, "")]
+    sonnet_pile, ask_pile = pre_filter(items)
+    assert len(sonnet_pile) == 1
+    assert ask_pile == []
+
+
+def test_pre_filter_all_low_confidence(tmp_path: Path) -> None:
+    items = [PendingItem(Path("a.md"), {"confidence": 0.1, "type": "task", "title": "x"}, "")]
+    sonnet_pile, ask_pile = pre_filter(items)
+    assert sonnet_pile == []
+    assert len(ask_pile) == 1
+
+
+def test_seed_triage_rules_creates_file_when_absent(tmp_path: Path) -> None:
+    rules_path = tmp_path / "triage-rules.md"
+    seed_triage_rules(rules_path)
+    assert rules_path.exists()
+    text = rules_path.read_text()
+    assert "Reject" in text
+    assert "event" in text.lower()
+
+
+def test_seed_triage_rules_does_not_overwrite_existing(tmp_path: Path) -> None:
+    rules_path = tmp_path / "triage-rules.md"
+    rules_path.write_text("- existing rule\n")
+    seed_triage_rules(rules_path)
+    assert rules_path.read_text() == "- existing rule\n"
+
+
+def test_read_memory_missing_files_returns_empty_strings(tmp_path: Path) -> None:
+    rules, history = read_memory(tmp_path)
+    assert rules == ""
+    assert history == ""
+
+
+def test_read_memory_returns_rules_and_last_30_history_lines(tmp_path: Path) -> None:
+    rules_path = tmp_path / "triage-rules.md"
+    rules_path.write_text("- Rule 1\n- Rule 2\n")
+    history_path = tmp_path / "approval-history.md"
+    lines = [f"- 2026-05-26 | item-{i} | auto-approved | -\n" for i in range(50)]
+    history_path.write_text("".join(lines))
+    rules, history = read_memory(tmp_path)
+    assert rules == "- Rule 1\n- Rule 2\n"
+    returned_lines = [ln for ln in history.splitlines() if ln.strip()]
+    assert len(returned_lines) == 30
+    assert "item-49" in history  # most recent preserved
+    assert "item-0" not in history  # earliest not in tail-30
+
+
+def test_read_memory_trims_file_over_200_lines(tmp_path: Path) -> None:
+    history_path = tmp_path / "approval-history.md"
+    lines = [f"- 2026-05-26 | item-{i} | auto-approved | -\n" for i in range(210)]
+    history_path.write_text("".join(lines))
+    (tmp_path / "triage-rules.md").write_text("")
+    read_memory(tmp_path)
+    remaining = history_path.read_text().splitlines()
+    assert len(remaining) == 60
+    assert "item-209" in history_path.read_text()
+    assert "item-0" not in history_path.read_text()

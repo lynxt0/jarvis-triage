@@ -65,3 +65,47 @@ def load_pending_items(pending_dir: Path) -> list[PendingItem]:
             continue
         items.append(PendingItem(path=path, meta=meta, body=body))
     return items
+
+
+_SEED_RULES = """\
+- Reject `project` type with no body detail beyond a vague title
+- Auto-approve `task` type with a concrete verb + object and confidence >= 0.80
+- Always flag `event` type with review_required: true
+"""
+
+
+def pre_filter(items: list[PendingItem]) -> tuple[list[PendingItem], list[PendingItem]]:
+    """Split items into (sonnet_pile, ask_pile) based on confidence threshold."""
+    sonnet_pile: list[PendingItem] = []
+    ask_pile: list[PendingItem] = []
+    for item in items:
+        if item.confidence >= CONFIDENCE_THRESHOLD:
+            sonnet_pile.append(item)
+        else:
+            ask_pile.append(item)
+    return sonnet_pile, ask_pile
+
+
+def seed_triage_rules(rules_path: Path) -> None:
+    """Write starter rules if triage-rules.md does not exist."""
+    if not rules_path.exists():
+        rules_path.write_text(_SEED_RULES, encoding="utf-8")
+
+
+def read_memory(memory_dir: Path) -> tuple[str, str]:
+    """Return (rules_text, history_tail_30_lines).
+
+    Side effect: if approval-history.md exceeds 200 lines, it is trimmed in-place
+    to the last 60 lines before reading.
+    """
+    rules_path = memory_dir / "triage-rules.md"
+    history_path = memory_dir / "approval-history.md"
+    rules_text = rules_path.read_text(encoding="utf-8") if rules_path.exists() else ""
+    if not history_path.exists():
+        return rules_text, ""
+    all_lines = history_path.read_text(encoding="utf-8").splitlines(keepends=True)
+    if len(all_lines) > 200:
+        all_lines = all_lines[-60:]
+        history_path.write_text("".join(all_lines), encoding="utf-8")
+    history_tail = "".join(all_lines[-30:])
+    return rules_text, history_tail

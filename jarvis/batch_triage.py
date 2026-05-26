@@ -4,6 +4,8 @@ from __future__ import annotations
 import sys
 import termios
 import tty
+
+import anthropic
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -355,3 +357,70 @@ def write_batch_log(log_path: Path, decisions: list[AppliedDecision]) -> None:
     for d in decisions:
         lines.append(f"| {now} | {d.filename} | {d.action} | {d.source} | {d.reason or '-'} |\n")
     log_path.write_text("".join(lines), encoding="utf-8")
+
+
+def main() -> int:
+    """Entry point for jarvis-batch-triage. Returns exit code."""
+    config.MEMORY.mkdir(parents=True, exist_ok=True)
+    config.VAULT_LOGS.mkdir(parents=True, exist_ok=True)
+
+    pending_items = load_pending_items(config.PENDING)
+    if not pending_items:
+        print("Nothing to triage.")
+        return 0
+
+    seed_triage_rules(config.TRIAGE_RULES)
+    rules_text, history_tail = read_memory(config.MEMORY)
+
+    system_prompt = ""
+    if config.BATCH_TRIAGE_SKILL_FILE.exists():
+        system_prompt = config.BATCH_TRIAGE_SKILL_FILE.read_text(encoding="utf-8")
+
+    sonnet_pile, ask_pile = pre_filter(pending_items)
+
+    all_applied: list[AppliedDecision] = []
+    sonnet_reasons: dict[str, str] = {}
+
+    if sonnet_pile:
+        client = anthropic.Anthropic()
+        try:
+            decisions = call_sonnet(sonnet_pile, system_prompt, rules_text, history_tail, client)
+        except Exception as exc:
+            print(f"[batch-triage] Sonnet call failed: {exc}", file=sys.stderr)
+            return 1
+
+        items_by_filename = {i.filename: i for i in sonnet_pile}
+        decisions = enforce_event_policy(decisions, items_by_filename)
+
+        auto_decisions = [d for d in decisions if d.action != "ask"]
+        escalated = [d for d in decisions if d.action == "ask"]
+
+        all_applied.extend(apply_auto_decisions(auto_decisions, items_by_filename, config.PENDING, config.REJECTED))
+
+        for d in escalated:
+            sonnet_reasons[d.filename] = d.reason
+            if d.filename in items_by_filename:
+                ask_pile.append(items_by_filename[d.filename])
+
+    if ask_pile:
+        manual = interactive_loop(ask_pile, sonnet_reasons, config.PENDING, config.REJECTED)
+        all_applied.extend(manual)
+
+    if all_applied:
+        append_history(config.APPROVAL_HISTORY, all_applied)
+        log_path = config.VAULT_LOGS / f"{date.today()}-batch.md"
+        write_batch_log(log_path, all_applied)
+
+    approved = sum(1 for d in all_applied if "approved" in d.action)
+    rejected_count = sum(1 for d in all_applied if "rejected" in d.action)
+    skipped = sum(1 for d in all_applied if "skipped" in d.action)
+    edited = sum(1 for d in all_applied if "edited" in d.action)
+    print(f"\nBatch complete — {approved} approved, {rejected_count} rejected, {skipped} skipped, {edited} edited")
+    if all_applied:
+        print(f"Written to _Jarvis/Logs/{date.today()}-batch.md")
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

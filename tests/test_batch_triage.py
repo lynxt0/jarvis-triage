@@ -441,3 +441,74 @@ def test_append_history_uses_dash_for_reason_dash(tmp_path: Path) -> None:
     # When reason IS "-", it should render as bare "-" not as '"-"'
     assert '"-"' not in text
     assert "| -" in text
+
+
+# ---------------------------------------------------------------------------
+# Task 9 — main()
+# ---------------------------------------------------------------------------
+from jarvis.batch_triage import main as batch_main
+
+
+def test_main_exits_0_when_nothing_to_triage(fake_vault: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    # fake_vault has an empty Pending directory
+    import importlib
+    import jarvis.config as cfg
+    importlib.reload(cfg)
+    # Ensure Memory and Logs dirs exist
+    (fake_vault / "_Jarvis/Memory").mkdir(parents=True, exist_ok=True)
+    (fake_vault / "_Jarvis/Logs").mkdir(parents=True, exist_ok=True)
+    result = batch_main()
+    assert result == 0
+    assert "Nothing to triage" in capsys.readouterr().out
+
+
+def test_main_calls_sonnet_for_high_confidence_items(fake_vault: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib
+    import jarvis.config as cfg
+    importlib.reload(cfg)
+    (fake_vault / "_Jarvis/Memory").mkdir(parents=True, exist_ok=True)
+    (fake_vault / "_Jarvis/Logs").mkdir(parents=True, exist_ok=True)
+    dump_proposal(
+        cfg.PENDING / "task-buy-milk.md",
+        {"type": "task", "title": "Buy milk", "status": "pending", "confidence": 0.92},
+        "## Original capture\n> buy milk",
+    )
+
+    mock_block = MagicMock()
+    mock_block.type = "tool_use"
+    mock_block.name = "submit_decisions"
+    mock_block.input = {"decisions": [{"filename": "task-buy-milk.md", "action": "approve", "reason": "concrete verb", "edits": {}}]}
+    mock_response = MagicMock()
+    mock_response.content = [mock_block]
+    mock_client = MagicMock()
+    mock_client.messages.create.return_value = mock_response
+
+    monkeypatch.setattr("jarvis.batch_triage.anthropic.Anthropic", lambda: mock_client)
+    result = batch_main()
+
+    assert result == 0
+    mock_client.messages.create.assert_called_once()
+    updated, _ = load_proposal(cfg.PENDING / "task-buy-milk.md")
+    assert updated["status"] == "approved"
+
+
+def test_main_returns_1_on_sonnet_failure(fake_vault: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib
+    import jarvis.config as cfg
+    importlib.reload(cfg)
+    (fake_vault / "_Jarvis/Memory").mkdir(parents=True, exist_ok=True)
+    (fake_vault / "_Jarvis/Logs").mkdir(parents=True, exist_ok=True)
+    dump_proposal(
+        cfg.PENDING / "task-foo.md",
+        {"type": "task", "title": "foo", "status": "pending", "confidence": 0.85},
+        "body",
+    )
+    mock_client = MagicMock()
+    mock_client.messages.create.side_effect = RuntimeError("API error")
+    monkeypatch.setattr("jarvis.batch_triage.anthropic.Anthropic", lambda: mock_client)
+
+    result = batch_main()
+    assert result == 1
+    # Pending item must remain untouched
+    meta, _ = load_proposal(cfg.PENDING / "task-foo.md")
+    assert meta["status"] == "pending"

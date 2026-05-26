@@ -4,12 +4,12 @@ from __future__ import annotations
 import sys
 import termios
 import tty
-
-import anthropic
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Any
+
+import anthropic
 
 from jarvis import config
 from jarvis.parser import dump_proposal, load_proposal

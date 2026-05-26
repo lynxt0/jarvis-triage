@@ -2,16 +2,11 @@
 from __future__ import annotations
 
 import sys
-import tty
-import termios
-import shutil
 from dataclasses import dataclass, field
-from datetime import date
 from pathlib import Path
 from typing import Any
 
-from jarvis import config
-from jarvis.parser import dump_proposal, load_proposal
+from jarvis.parser import load_proposal
 
 # Frontmatter keys that Sonnet is permitted to suggest edits for.
 VALID_EDIT_KEYS = frozenset(

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Weekly Opus distillation — non-interactive, safe to run from cron.
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(dirname "$SCRIPT_DIR")"
+# shellcheck disable=SC1091
+source "$ROOT/etc/config.sh"
+
+mkdir -p "$JARVIS_MEMORY"
+exec "$JARVIS_PYTHON" -m jarvis.distill "$@"

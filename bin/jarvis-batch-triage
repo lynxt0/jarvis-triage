@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Interactive batch triage agent — demand-only, must run in a TTY.
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(dirname "$SCRIPT_DIR")"
+# shellcheck disable=SC1091
+source "$ROOT/etc/config.sh"
+
+if [[ ! -f "$JARVIS_BATCH_TRIAGE_SKILL" ]]; then
+  echo "[batch-triage] WARN: skill file not found at $JARVIS_BATCH_TRIAGE_SKILL" >&2
+  echo "[batch-triage] Proceeding without system prompt." >&2
+fi
+
+mkdir -p "$JARVIS_MEMORY" "$JARVIS_RUN"
+
+LOCK="$JARVIS_RUN/batch-triage.lock"
+exec 9>"$LOCK"
+if ! flock -n 9; then
+  echo "[batch-triage] another run in progress, exiting" >&2
+  exit 0
+fi
+
+exec "$JARVIS_PYTHON" -m jarvis.batch_triage "$@"

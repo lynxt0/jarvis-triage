@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import sys
+import termios
+import tty
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -248,4 +250,80 @@ def apply_auto_decisions(
             dump_proposal(item.path, item.meta, item.body)
             item.path.rename(rejected_dir / item.filename)
             results.append(AppliedDecision(item.filename, "auto-rejected", "auto", decision.reason))
+    return results
+
+
+def _read_key() -> str:
+    """Read a single character from stdin without waiting for Enter. Lowercased."""
+    fd = sys.stdin.fileno()
+    old_settings = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        ch = sys.stdin.read(1)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+    return ch.lower()
+
+
+def _print_full_item(item: PendingItem) -> None:
+    print("\n  --- Full item ---")
+    for key, val in item.meta.items():
+        print(f"  {key}: {val}")
+    if item.body.strip():
+        print()
+        print(item.body)
+    print("  --- End ---")
+
+
+def interactive_loop(
+    ask_items: list[PendingItem],
+    sonnet_reasons: dict[str, str],
+    pending_dir: Path,
+    rejected_dir: Path,
+) -> list[AppliedDecision]:
+    """Present each ask-pile item to the user one at a time. Returns applied decisions."""
+    results: list[AppliedDecision] = []
+    total = len(ask_items)
+    for idx, item in enumerate(ask_items, 1):
+        reason = sonnet_reasons.get(item.filename, "")
+        edited = False
+        while True:
+            title = item.meta.get("title", item.filename)
+            print(f"\n[{idx}/{total}] {item.item_type} — {title!r}  (conf: {item.confidence:.2f})")
+            if reason:
+                print(f"      Sonnet: {reason}")
+            print("  > (a)pprove  (r)eject  (s)kip  (?)expand  (e)dit  : ", end="", flush=True)
+            key = _read_key()
+            print(key)
+
+            if key == "a":
+                item.meta["status"] = "approved"
+                dump_proposal(item.path, item.meta, item.body)
+                action = "ask→edited+approved" if edited else "ask→approved"
+                results.append(AppliedDecision(item.filename, action, "ask", reason))
+                break
+            elif key == "r":
+                item.meta["status"] = "rejected"
+                dump_proposal(item.path, item.meta, item.body)
+                item.path.rename(rejected_dir / item.filename)
+                action = "ask→edited+rejected" if edited else "ask→rejected"
+                results.append(AppliedDecision(item.filename, action, "ask", reason))
+                break
+            elif key == "s":
+                results.append(AppliedDecision(item.filename, "ask→skipped", "ask", reason))
+                break
+            elif key == "?":
+                _print_full_item(item)
+            elif key == "e":
+                edit_field = input("  Edit field (title/type/priority/project/confidence): ").strip()
+                value = input(f"  New value for {edit_field!r}: ").strip()
+                if edit_field in VALID_EDIT_KEYS:
+                    item.meta = apply_edits_to_meta(item.meta, {edit_field: value})
+                    dump_proposal(item.path, item.meta, item.body)
+                    print(f"  Updated {edit_field!r} = {value!r}")
+                    edited = True
+                else:
+                    print(f"  Unknown field {edit_field!r}, skipping")
+            else:
+                print("  (unrecognised key — use a/r/s/?/e)")
     return results

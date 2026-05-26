@@ -298,3 +298,86 @@ def test_apply_auto_decisions_skips_unknown_filename(tmp_path: Path, capsys: pyt
     results = apply_auto_decisions([decision], {}, pending, rejected)
     assert results == []
     assert "ghost.md" in capsys.readouterr().err
+
+
+from jarvis.batch_triage import interactive_loop
+
+
+def test_interactive_loop_approve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pending = tmp_path / "Pending"
+    rejected = tmp_path / "Rejected"
+    pending.mkdir(); rejected.mkdir()
+    _pending_item(pending, "task-foo.md", {"type": "task", "title": "foo", "status": "pending", "confidence": 0.45})
+    item = load_pending_items(pending)[0]
+
+    monkeypatch.setattr("jarvis.batch_triage._read_key", lambda: "a")
+    results = interactive_loop([item], {"task-foo.md": "unclear"}, pending, rejected)
+
+    assert len(results) == 1
+    assert results[0].action == "ask→approved"
+    updated_meta, _ = load_proposal(pending / "task-foo.md")
+    assert updated_meta["status"] == "approved"
+
+
+def test_interactive_loop_reject(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pending = tmp_path / "Pending"
+    rejected = tmp_path / "Rejected"
+    pending.mkdir(); rejected.mkdir()
+    _pending_item(pending, "task-bar.md", {"type": "task", "title": "bar", "status": "pending", "confidence": 0.4})
+    item = load_pending_items(pending)[0]
+
+    monkeypatch.setattr("jarvis.batch_triage._read_key", lambda: "r")
+    results = interactive_loop([item], {}, pending, rejected)
+
+    assert results[0].action == "ask→rejected"
+    assert not (pending / "task-bar.md").exists()
+    assert (rejected / "task-bar.md").exists()
+
+
+def test_interactive_loop_skip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pending = tmp_path / "Pending"
+    rejected = tmp_path / "Rejected"
+    pending.mkdir(); rejected.mkdir()
+    _pending_item(pending, "task-baz.md", {"type": "task", "title": "baz", "status": "pending", "confidence": 0.3})
+    item = load_pending_items(pending)[0]
+
+    monkeypatch.setattr("jarvis.batch_triage._read_key", lambda: "s")
+    results = interactive_loop([item], {}, pending, rejected)
+
+    assert results[0].action == "ask→skipped"
+    meta, _ = load_proposal(pending / "task-baz.md")
+    assert meta["status"] == "pending"  # untouched
+
+
+def test_interactive_loop_edit_then_approve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pending = tmp_path / "Pending"
+    rejected = tmp_path / "Rejected"
+    pending.mkdir(); rejected.mkdir()
+    _pending_item(pending, "task-foo.md", {"type": "task", "title": "old", "status": "pending", "confidence": 0.4})
+    item = load_pending_items(pending)[0]
+
+    keys = iter(["e", "a"])
+    monkeypatch.setattr("jarvis.batch_triage._read_key", lambda: next(keys))
+    inputs_iter = iter(["title", "new title"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(inputs_iter))
+
+    results = interactive_loop([item], {}, pending, rejected)
+
+    assert results[0].action == "ask→edited+approved"
+    updated, _ = load_proposal(pending / "task-foo.md")
+    assert updated["title"] == "new title"
+    assert updated["status"] == "approved"
+
+
+def test_interactive_loop_expand_then_approve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pending = tmp_path / "Pending"
+    rejected = tmp_path / "Rejected"
+    pending.mkdir(); rejected.mkdir()
+    _pending_item(pending, "task-foo.md", {"type": "task", "title": "foo", "status": "pending", "confidence": 0.4})
+    item = load_pending_items(pending)[0]
+
+    keys = iter(["?", "a"])
+    monkeypatch.setattr("jarvis.batch_triage._read_key", lambda: next(keys))
+    results = interactive_loop([item], {}, pending, rejected)
+
+    assert results[0].action == "ask→approved"

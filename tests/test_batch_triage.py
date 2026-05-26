@@ -379,5 +379,65 @@ def test_interactive_loop_expand_then_approve(tmp_path: Path, monkeypatch: pytes
     keys = iter(["?", "a"])
     monkeypatch.setattr("jarvis.batch_triage._read_key", lambda: next(keys))
     results = interactive_loop([item], {}, pending, rejected)
-
     assert results[0].action == "ask→approved"
+
+
+from jarvis.batch_triage import AppliedDecision, append_history, write_batch_log
+
+
+def test_append_history_creates_file_with_correct_format(tmp_path: Path) -> None:
+    history_path = tmp_path / "approval-history.md"
+    entries = [
+        AppliedDecision("task-foo.md", "auto-approved", "auto", "-"),
+        AppliedDecision("task-bar.md", "ask→rejected", "ask", "no action verb"),
+    ]
+    append_history(history_path, entries)
+    text = history_path.read_text()
+    assert "task-foo" in text
+    assert "auto-approved" in text
+    assert "task-bar" in text
+    assert "ask→rejected" in text
+    assert '"no action verb"' in text
+
+
+def test_append_history_appends_not_overwrites(tmp_path: Path) -> None:
+    history_path = tmp_path / "approval-history.md"
+    history_path.write_text("- 2026-05-25 | old-item | auto-approved | -\n")
+    entries = [AppliedDecision("new-item.md", "auto-approved", "auto", "-")]
+    append_history(history_path, entries)
+    text = history_path.read_text()
+    assert "old-item" in text
+    assert "new-item" in text
+
+
+def test_append_history_uses_dash_for_empty_reason(tmp_path: Path) -> None:
+    history_path = tmp_path / "approval-history.md"
+    entries = [AppliedDecision("task-foo.md", "auto-approved", "auto", "")]
+    append_history(history_path, entries)
+    text = history_path.read_text()
+    assert " | - " in text or text.endswith("| -\n")
+
+
+def test_write_batch_log_creates_markdown_table(tmp_path: Path) -> None:
+    log_path = tmp_path / "2026-05-26-batch.md"
+    decisions = [
+        AppliedDecision("task-a.md", "auto-approved", "auto", "-"),
+        AppliedDecision("task-b.md", "ask→rejected", "ask", "vague"),
+    ]
+    write_batch_log(log_path, decisions)
+    text = log_path.read_text()
+    assert "task-a.md" in text
+    assert "auto-approved" in text
+    assert "task-b.md" in text
+    assert "ask→rejected" in text
+    assert "# Batch Triage" in text
+
+
+def test_append_history_uses_dash_for_reason_dash(tmp_path: Path) -> None:
+    history_path = tmp_path / "approval-history.md"
+    entries = [AppliedDecision("task-foo.md", "auto-approved", "auto", "-")]
+    append_history(history_path, entries)
+    text = history_path.read_text()
+    # When reason IS "-", it should render as bare "-" not as '"-"'
+    assert '"-"' not in text
+    assert "| -" in text

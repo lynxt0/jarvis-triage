@@ -5,6 +5,7 @@ import sys
 import termios
 import tty
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -327,3 +328,30 @@ def interactive_loop(
             else:
                 print("  (unrecognised key — use a/r/s/?/e)")
     return results
+
+
+def _format_history_line(date_str: str, applied: AppliedDecision) -> str:
+    slug = applied.filename.removesuffix(".md")
+    reason = f'"{applied.reason}"' if applied.reason and applied.reason != "-" else "-"
+    return f"- {date_str} | {slug} | {applied.action} | {reason}\n"
+
+
+def append_history(history_path: Path, entries: list[AppliedDecision]) -> None:
+    """Append one line per decision. File is created if it does not exist."""
+    today = date.today().isoformat()
+    new_lines = [_format_history_line(today, e) for e in entries]
+    existing = history_path.read_text(encoding="utf-8") if history_path.exists() else ""
+    history_path.write_text(existing + "".join(new_lines), encoding="utf-8")
+
+
+def write_batch_log(log_path: Path, decisions: list[AppliedDecision]) -> None:
+    """Write a per-run Markdown summary table."""
+    now = date.today().isoformat()
+    lines = [
+        f"# Batch Triage — {now}\n\n",
+        "| Time | Filename | Action | Source | Reason |\n",
+        "|------|----------|--------|--------|--------|\n",
+    ]
+    for d in decisions:
+        lines.append(f"| {now} | {d.filename} | {d.action} | {d.source} | {d.reason or '-'} |\n")
+    log_path.write_text("".join(lines), encoding="utf-8")

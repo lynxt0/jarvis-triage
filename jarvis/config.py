@@ -27,3 +27,13 @@ RUN: Path = ROOT / "run"
 
 CAPTURE_PORT: int = int(os.environ.get("JARVIS_CAPTURE_PORT") or "5577")
 HAIKU_MODEL: str = os.environ.get("JARVIS_HAIKU_MODEL") or "claude-haiku-4-5-20251001"
+SONNET_MODEL: str = os.environ.get("JARVIS_SONNET_MODEL") or "claude-sonnet-4-5-20251001"
+OPUS_MODEL: str = os.environ.get("JARVIS_OPUS_MODEL") or "claude-opus-4-5-20251001"
+MEMORY: Path = _env_path("JARVIS_MEMORY", VAULT / "_Jarvis/Memory")
+VAULT_LOGS: Path = VAULT / "_Jarvis/Logs"
+APPROVAL_HISTORY: Path = MEMORY / "approval-history.md"
+TRIAGE_RULES: Path = MEMORY / "triage-rules.md"
+BATCH_TRIAGE_SKILL_FILE: Path = Path(
+    os.environ.get("JARVIS_BATCH_TRIAGE_SKILL")
+    or str(Path.home() / ".claude/skills/jarvis-batch-triage/SKILL.md")
+)

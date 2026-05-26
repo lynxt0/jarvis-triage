@@ -135,3 +135,70 @@ def test_read_memory_trims_file_over_200_lines(tmp_path: Path) -> None:
     assert len(remaining) == 60
     assert "item-209" in history_path.read_text()
     assert "item-0" not in history_path.read_text()
+
+
+from unittest.mock import MagicMock
+from jarvis.batch_triage import build_user_message, call_sonnet, Decision
+
+
+def test_build_user_message_includes_all_items(tmp_path: Path) -> None:
+    items = [
+        PendingItem(Path("task-foo.md"), {"type": "task", "title": "Fix the thing", "confidence": 0.9}, "body of foo"),
+        PendingItem(Path("event-bar.md"), {"type": "event", "title": "Team standup", "confidence": 0.7}, "body of bar"),
+    ]
+    msg = build_user_message(items, "- Rule 1\n", "- history line\n")
+    assert "task-foo.md" in msg
+    assert "event-bar.md" in msg
+    assert "Rule 1" in msg
+    assert "history line" in msg
+    assert "body of foo" in msg
+    assert "body of bar" in msg
+
+
+def test_build_user_message_handles_empty_memory(tmp_path: Path) -> None:
+    items = [PendingItem(Path("task-foo.md"), {"type": "task", "title": "x", "confidence": 0.8}, "body")]
+    msg = build_user_message(items, "", "")
+    assert "task-foo.md" in msg  # items still present
+    assert "(none)" in msg  # empty memory placeholders
+
+
+def test_call_sonnet_returns_decisions(tmp_path: Path) -> None:
+    items = [
+        PendingItem(
+            Path("task-foo.md"),
+            {"type": "task", "title": "Buy groceries", "status": "pending", "confidence": 0.9},
+            "body",
+        )
+    ]
+    mock_block = MagicMock()
+    mock_block.type = "tool_use"
+    mock_block.name = "submit_decisions"
+    mock_block.input = {
+        "decisions": [
+            {"filename": "task-foo.md", "action": "approve", "reason": "concrete verb + object", "edits": {}}
+        ]
+    }
+    mock_response = MagicMock()
+    mock_response.content = [mock_block]
+    mock_client = MagicMock()
+    mock_client.messages.create.return_value = mock_response
+
+    decisions = call_sonnet(items, "system prompt", "- Rule 1\n", "- history\n", mock_client)
+
+    assert len(decisions) == 1
+    assert decisions[0].filename == "task-foo.md"
+    assert decisions[0].action == "approve"
+    assert decisions[0].reason == "concrete verb + object"
+    assert decisions[0].edits == {}
+    mock_client.messages.create.assert_called_once()
+
+
+def test_call_sonnet_raises_on_no_tool_use_block(tmp_path: Path) -> None:
+    items = [PendingItem(Path("task-foo.md"), {"type": "task", "title": "x", "confidence": 0.9}, "")]
+    mock_response = MagicMock()
+    mock_response.content = [MagicMock(type="text", text="sorry")]
+    mock_client = MagicMock()
+    mock_client.messages.create.return_value = mock_response
+
+    with pytest.raises(RuntimeError, match="no tool_use block"):
+        call_sonnet(items, "sys", "", "", mock_client)

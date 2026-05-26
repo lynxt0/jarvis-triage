@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from jarvis import config
 from jarvis.parser import load_proposal
 
 # Frontmatter keys that Sonnet is permitted to suggest edits for.
@@ -109,3 +110,85 @@ def read_memory(memory_dir: Path) -> tuple[str, str]:
         history_path.write_text("".join(all_lines), encoding="utf-8")
     history_tail = "".join(all_lines[-30:])
     return rules_text, history_tail
+
+
+_SUBMIT_DECISIONS_TOOL = {
+    "name": "submit_decisions",
+    "description": "Submit triage decisions for all pending items.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "decisions": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "filename": {"type": "string"},
+                        "action":   {"type": "string", "enum": ["approve", "reject", "ask"]},
+                        "reason":   {"type": "string"},
+                        "edits": {
+                            "type": "object",
+                            "additionalProperties": {"type": "string"},
+                        },
+                    },
+                    "required": ["filename", "action", "reason"],
+                },
+            }
+        },
+        "required": ["decisions"],
+    },
+}
+
+
+def build_user_message(items: list[PendingItem], rules_text: str, history_tail: str) -> str:
+    """Format items + memory into a Sonnet user message."""
+    parts: list[str] = [
+        "## Triage Rules\n\n",
+        rules_text.strip() or "(none)",
+        "\n\n## Recent Decisions\n\n",
+        history_tail.strip() or "(none)",
+        "\n\n## Items to Triage\n\n",
+    ]
+    for item in items:
+        parts.append(f"### {item.filename}\n\n**Frontmatter:**\n```yaml\n")
+        for k, v in item.meta.items():
+            parts.append(f"{k}: {v}\n")
+        parts.append("```\n\n**Body:**\n")
+        parts.append(item.body.strip() or "(empty)")
+        parts.append("\n\n---\n\n")
+    return "".join(parts)
+
+
+def call_sonnet(
+    items: list[PendingItem],
+    system_prompt: str,
+    rules_text: str,
+    history_tail: str,
+    client: Any,
+) -> list[Decision]:
+    """Call Sonnet once with all items; return typed decisions.
+
+    Raises RuntimeError if the response contains no tool_use block.
+    """
+    user_message = build_user_message(items, rules_text, history_tail)
+    response = client.messages.create(
+        model=config.SONNET_MODEL,
+        max_tokens=4096,
+        system=system_prompt,
+        tools=[_SUBMIT_DECISIONS_TOOL],
+        tool_choice={"type": "tool", "name": "submit_decisions"},
+        messages=[{"role": "user", "content": user_message}],
+    )
+    for block in response.content:
+        if getattr(block, "type", None) == "tool_use" and getattr(block, "name", None) == "submit_decisions":
+            raw_decisions = block.input.get("decisions", [])
+            return [
+                Decision(
+                    filename=d["filename"],
+                    action=d["action"],
+                    reason=d.get("reason", ""),
+                    edits=d.get("edits") or {},
+                )
+                for d in raw_decisions
+            ]
+    raise RuntimeError("Sonnet response contained no tool_use block named 'submit_decisions'")

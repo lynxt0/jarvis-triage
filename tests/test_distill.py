@@ -17,8 +17,11 @@ def test_run_distillation_overwrites_rules_with_opus_output(tmp_path: Path) -> N
     rules_path = tmp_path / "triage-rules.md"
     rules_path.write_text("old rules\n")
 
+    mock_block = MagicMock()
+    mock_block.type = "text"
+    mock_block.text = "- Rule 1\n- Rule 2\n- Rule 3\n"
     mock_response = MagicMock()
-    mock_response.content = [MagicMock(text="- Rule 1\n- Rule 2\n- Rule 3\n")]
+    mock_response.content = [mock_block]
     mock_client = MagicMock()
     mock_client.messages.create.return_value = mock_response
 
@@ -36,8 +39,11 @@ def test_run_distillation_keeps_existing_rules_on_empty_response(tmp_path: Path)
     rules_path = tmp_path / "triage-rules.md"
     rules_path.write_text("existing rules\n")
 
+    mock_block = MagicMock()
+    mock_block.type = "text"
+    mock_block.text = "   "  # whitespace only
     mock_response = MagicMock()
-    mock_response.content = [MagicMock(text="   ")]  # whitespace only
+    mock_response.content = [mock_block]
     mock_client = MagicMock()
     mock_client.messages.create.return_value = mock_response
 
@@ -55,8 +61,11 @@ def test_run_distillation_passes_full_history_to_opus(tmp_path: Path) -> None:
     history_path.write_text("".join(lines))
     rules_path = tmp_path / "triage-rules.md"
 
+    mock_block = MagicMock()
+    mock_block.type = "text"
+    mock_block.text = "- Rule 1\n"
     mock_response = MagicMock()
-    mock_response.content = [MagicMock(text="- Rule 1\n")]
+    mock_response.content = [mock_block]
     mock_client = MagicMock()
     mock_client.messages.create.return_value = mock_response
 

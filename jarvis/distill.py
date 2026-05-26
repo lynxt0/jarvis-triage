@@ -42,7 +42,8 @@ def run_distillation(history_path: Path, rules_path: Path, client: Any) -> int:
         messages=[{"role": "user", "content": f"Decision history:\n\n{history_text}"}],
     )
 
-    rules_text = response.content[0].text.strip() if response.content else ""
+    text_block = next((b for b in response.content if getattr(b, "type", None) == "text"), None)
+    rules_text = text_block.text.strip() if text_block else ""
     if not rules_text:
         print("[distill] WARN: Opus returned empty text — keeping existing triage-rules.md unchanged")
         return 0

@@ -483,7 +483,7 @@ def test_main_calls_sonnet_for_high_confidence_items(fake_vault: Path, monkeypat
     mock_client = MagicMock()
     mock_client.messages.create.return_value = mock_response
 
-    monkeypatch.setattr("jarvis.batch_triage.anthropic.Anthropic", lambda: mock_client)
+    monkeypatch.setattr("jarvis.batch_triage.anthropic.Anthropic", lambda **_: mock_client)
     result = batch_main()
 
     assert result == 0
@@ -505,7 +505,7 @@ def test_main_returns_1_on_sonnet_failure(fake_vault: Path, monkeypatch: pytest.
     )
     mock_client = MagicMock()
     mock_client.messages.create.side_effect = RuntimeError("API error")
-    monkeypatch.setattr("jarvis.batch_triage.anthropic.Anthropic", lambda: mock_client)
+    monkeypatch.setattr("jarvis.batch_triage.anthropic.Anthropic", lambda **_: mock_client)
 
     result = batch_main()
     assert result == 1

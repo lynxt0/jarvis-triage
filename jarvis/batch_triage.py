@@ -5,7 +5,7 @@ import sys
 import termios
 import tty
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -382,7 +382,7 @@ def main() -> int:
     sonnet_reasons: dict[str, str] = {}
 
     if sonnet_pile:
-        client = anthropic.Anthropic()
+        client = anthropic.Anthropic(max_retries=2)
         try:
             decisions = call_sonnet(sonnet_pile, system_prompt, rules_text, history_tail, client)
         except Exception as exc:
@@ -391,6 +391,13 @@ def main() -> int:
 
         items_by_filename = {i.filename: i for i in sonnet_pile}
         decisions = enforce_event_policy(decisions, items_by_filename)
+
+        # Warn if Sonnet omitted any items — escalate them so nothing silently stays pending.
+        decided_filenames = {d.filename for d in decisions}
+        for item in sonnet_pile:
+            if item.filename not in decided_filenames:
+                print(f"[batch-triage] WARN: Sonnet returned no decision for {item.filename!r} — escalating to ask", file=sys.stderr)
+                ask_pile.append(item)
 
         auto_decisions = [d for d in decisions if d.action != "ask"]
         escalated = [d for d in decisions if d.action == "ask"]
@@ -408,7 +415,7 @@ def main() -> int:
 
     if all_applied:
         append_history(config.APPROVAL_HISTORY, all_applied)
-        log_path = config.VAULT_LOGS / f"{date.today()}-batch.md"
+        log_path = config.VAULT_LOGS / f"{datetime.now().strftime('%Y-%m-%dT%H%M%S')}-batch.md"
         write_batch_log(log_path, all_applied)
 
     approved = sum(1 for d in all_applied if "approved" in d.action)

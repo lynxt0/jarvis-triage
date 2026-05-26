@@ -33,7 +33,7 @@ MEMORY: Path = _env_path("JARVIS_MEMORY", VAULT / "_Jarvis/Memory")
 VAULT_LOGS: Path = VAULT / "_Jarvis/Logs"
 APPROVAL_HISTORY: Path = MEMORY / "approval-history.md"
 TRIAGE_RULES: Path = MEMORY / "triage-rules.md"
-BATCH_TRIAGE_SKILL_FILE: Path = Path(
-    os.environ.get("JARVIS_BATCH_TRIAGE_SKILL")
-    or str(Path.home() / ".claude/skills/jarvis-batch-triage/SKILL.md")
+BATCH_TRIAGE_SKILL_FILE: Path = _env_path(
+    "JARVIS_BATCH_TRIAGE_SKILL",
+    _HOME / ".claude/skills/jarvis-batch-triage/SKILL.md",
 )

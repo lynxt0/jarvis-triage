@@ -26,11 +26,14 @@ def run_distillation(history_path: Path, rules_path: Path, client: Any) -> int:
     Returns 0 without calling Opus if history is absent or empty.
     If Opus returns empty text, keeps existing rules unchanged.
     """
-    if not history_path.exists() or not history_path.read_text(encoding="utf-8").strip():
+    if not history_path.exists():
         print("[distill] no history found — skipping distillation")
         return 0
 
     history_text = history_path.read_text(encoding="utf-8")
+    if not history_text.strip():
+        print("[distill] no history found — skipping distillation")
+        return 0
 
     response = client.messages.create(
         model=config.OPUS_MODEL,

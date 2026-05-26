@@ -63,7 +63,7 @@ def test_run_distillation_passes_full_history_to_opus(tmp_path: Path) -> None:
     run_distillation(history_path, rules_path, mock_client)
 
     call_args = mock_client.messages.create.call_args
-    messages = call_args.kwargs.get("messages") or call_args.args[0]
+    messages = call_args.kwargs["messages"]
     # All 100 items must appear in the user message
     assert "item-0" in str(messages)
     assert "item-99" in str(messages)

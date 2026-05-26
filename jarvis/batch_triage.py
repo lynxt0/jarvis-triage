@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from jarvis import config
-from jarvis.parser import load_proposal
+from jarvis.parser import dump_proposal, load_proposal
 
 # Frontmatter keys that Sonnet is permitted to suggest edits for.
 VALID_EDIT_KEYS = frozenset(
@@ -192,3 +192,60 @@ def call_sonnet(
                 for d in raw_decisions
             ]
     raise RuntimeError("Sonnet response contained no tool_use block named 'submit_decisions'")
+
+
+def enforce_event_policy(
+    decisions: list[Decision],
+    items_by_filename: dict[str, PendingItem],
+) -> list[Decision]:
+    """Belt-and-suspenders: any approved event gets review_required injected."""
+    for decision in decisions:
+        if decision.action == "approve":
+            item = items_by_filename.get(decision.filename)
+            if item and item.item_type == "event":
+                decision.edits["review_required"] = "true"
+    return decisions
+
+
+def _coerce_edit_value(key: str, raw: str) -> Any:
+    if key == "confidence":
+        return float(raw)
+    if key == "review_required":
+        return raw.lower() in ("true", "1", "yes")
+    return raw
+
+
+def apply_edits_to_meta(meta: dict[str, Any], edits: dict[str, str]) -> dict[str, Any]:
+    """Apply Sonnet-suggested edits to a metadata dict. Skips unknown keys with a warning."""
+    for key, raw_value in edits.items():
+        if key not in VALID_EDIT_KEYS:
+            print(f"[batch-triage] WARN: unknown edit key {key!r}, skipping", file=sys.stderr)
+            continue
+        meta[key] = _coerce_edit_value(key, raw_value)
+    return meta
+
+
+def apply_auto_decisions(
+    decisions: list[Decision],
+    items_by_filename: dict[str, PendingItem],
+    pending_dir: Path,
+    rejected_dir: Path,
+) -> list[AppliedDecision]:
+    """Apply approve/reject decisions to disk. Returns one AppliedDecision per handled item."""
+    results: list[AppliedDecision] = []
+    for decision in decisions:
+        item = items_by_filename.get(decision.filename)
+        if item is None:
+            print(f"[batch-triage] WARN: no item found for {decision.filename!r}, skipping", file=sys.stderr)
+            continue
+        if decision.action == "approve":
+            item.meta = apply_edits_to_meta(item.meta, decision.edits)
+            item.meta["status"] = "approved"
+            dump_proposal(item.path, item.meta, item.body)
+            results.append(AppliedDecision(item.filename, "auto-approved", "auto", decision.reason))
+        elif decision.action == "reject":
+            item.meta["status"] = "rejected"
+            dump_proposal(item.path, item.meta, item.body)
+            item.path.rename(rejected_dir / item.filename)
+            results.append(AppliedDecision(item.filename, "auto-rejected", "auto", decision.reason))
+    return results

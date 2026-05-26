@@ -202,3 +202,99 @@ def test_call_sonnet_raises_on_no_tool_use_block(tmp_path: Path) -> None:
 
     with pytest.raises(RuntimeError, match="no tool_use block"):
         call_sonnet(items, "sys", "", "", mock_client)
+
+
+from jarvis.batch_triage import enforce_event_policy, apply_edits_to_meta, apply_auto_decisions
+from jarvis.parser import load_proposal
+
+
+def test_enforce_event_policy_injects_review_required_for_approved_events() -> None:
+    decisions = [
+        Decision("event-party.md", "approve", "looks fine", {}),
+        Decision("task-foo.md", "approve", "concrete verb", {}),
+        Decision("event-concert.md", "reject", "too vague", {}),
+    ]
+    items_by_name = {
+        "event-party.md": PendingItem(Path("event-party.md"), {"type": "event", "title": "party"}, ""),
+        "task-foo.md":    PendingItem(Path("task-foo.md"),    {"type": "task",  "title": "foo"},   ""),
+        "event-concert.md": PendingItem(Path("event-concert.md"), {"type": "event", "title": "concert"}, ""),
+    }
+    result = enforce_event_policy(decisions, items_by_name)
+    event_approve = next(d for d in result if d.filename == "event-party.md")
+    assert event_approve.edits.get("review_required") == "true"
+    task_approve = next(d for d in result if d.filename == "task-foo.md")
+    assert "review_required" not in task_approve.edits
+    # rejected event is unchanged (no edits injected for rejected items)
+    event_reject = next(d for d in result if d.filename == "event-concert.md")
+    assert "review_required" not in event_reject.edits
+
+
+def test_apply_edits_to_meta_updates_known_keys() -> None:
+    meta = {"title": "old title", "type": "task", "priority": "low"}
+    result = apply_edits_to_meta(meta.copy(), {"title": "new title", "priority": "high"})
+    assert result["title"] == "new title"
+    assert result["priority"] == "high"
+
+
+def test_apply_edits_to_meta_skips_unknown_keys(capsys: pytest.CaptureFixture) -> None:
+    meta = {"title": "foo", "type": "task"}
+    result = apply_edits_to_meta(meta.copy(), {"title": "bar", "nonexistent_key": "x"})
+    assert "nonexistent_key" not in result
+    assert "nonexistent_key" in capsys.readouterr().err
+
+
+def test_apply_edits_to_meta_coerces_confidence() -> None:
+    meta = {"title": "foo", "type": "task", "confidence": 0.5}
+    result = apply_edits_to_meta(meta.copy(), {"confidence": "0.9"})
+    assert result["confidence"] == pytest.approx(0.9)
+
+
+def test_apply_edits_to_meta_coerces_review_required() -> None:
+    meta = {"title": "foo", "type": "event"}
+    result = apply_edits_to_meta(meta.copy(), {"review_required": "true"})
+    assert result["review_required"] is True
+
+
+def test_apply_auto_decisions_approve_updates_status_and_edits(tmp_path: Path) -> None:
+    pending = tmp_path / "Pending"
+    rejected = tmp_path / "Rejected"
+    pending.mkdir(); rejected.mkdir()
+    _pending_item(pending, "task-foo.md", {"type": "task", "title": "foo", "status": "pending", "confidence": 0.9})
+    item = load_pending_items(pending)[0]
+    decision = Decision("task-foo.md", "approve", "concrete verb", {"priority": "high"})
+
+    results = apply_auto_decisions([decision], {item.filename: item}, pending, rejected)
+
+    updated_meta, _ = load_proposal(pending / "task-foo.md")
+    assert updated_meta["status"] == "approved"
+    assert updated_meta["priority"] == "high"
+    assert len(results) == 1
+    assert results[0].action == "auto-approved"
+    assert results[0].source == "auto"
+
+
+def test_apply_auto_decisions_reject_moves_file(tmp_path: Path) -> None:
+    pending = tmp_path / "Pending"
+    rejected = tmp_path / "Rejected"
+    pending.mkdir(); rejected.mkdir()
+    _pending_item(pending, "project-vague.md", {"type": "project", "title": "vague", "status": "pending", "confidence": 0.8})
+    item = load_pending_items(pending)[0]
+    decision = Decision("project-vague.md", "reject", "no scope", {})
+
+    results = apply_auto_decisions([decision], {item.filename: item}, pending, rejected)
+
+    assert not (pending / "project-vague.md").exists()
+    assert (rejected / "project-vague.md").exists()
+    rejected_meta, _ = load_proposal(rejected / "project-vague.md")
+    assert rejected_meta["status"] == "rejected"
+    assert results[0].action == "auto-rejected"
+
+
+def test_apply_auto_decisions_skips_unknown_filename(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    pending = tmp_path / "Pending"
+    rejected = tmp_path / "Rejected"
+    pending.mkdir(); rejected.mkdir()
+    decision = Decision("ghost.md", "approve", "sure", {})
+    results = apply_auto_decisions([decision], {}, pending, rejected)
+    assert results == []
+    assert "ghost.md" in capsys.readouterr().err

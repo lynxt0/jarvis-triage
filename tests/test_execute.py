@@ -71,3 +71,103 @@ def test_run_once_processes_in_filename_sorted_order(fake_vault: Path) -> None:
     run_once(fake_vault)
     contents = (fake_vault / "20_Areas/Shopping.md").read_text()
     assert contents.index("- [ ] a") < contents.index("- [ ] b")
+
+
+import pytest
+
+from jarvis import execute as J
+from jarvis.executors import append, event, project
+
+
+def _write_pending(vault, name, *, ptype, status="approved", title="x"):
+    p = vault / "_Jarvis/Proposed/Pending"
+    p.mkdir(parents=True, exist_ok=True)
+    (p / name).write_text(
+        f"---\ntitle: {title}\ntype: {ptype}\nstatus: {status}\nconfidence: 0.9\n---\nbody\n"
+    )
+    return p / name
+
+
+@pytest.mark.parametrize(
+    "ptype, mod, attr",
+    [
+        ("event", event, "execute"),
+        ("task", append, "execute_task"),
+        ("project", project, "execute"),
+        ("shopping", append, "execute_shopping"),
+        ("question", append, "execute_question"),
+        ("resource", append, "execute_resource"),
+    ],
+)
+def test_run_one_dispatches_per_type(tmp_path, monkeypatch, ptype, mod, attr):
+    vault = tmp_path / "vault"
+    (vault / "_Jarvis/Proposed/Done").mkdir(parents=True)
+    (vault / "_Jarvis/Proposed/Failed").mkdir(parents=True)
+    path = _write_pending(vault, f"{ptype}.md", ptype=ptype)
+
+    calls: list[dict] = []
+
+    def fake(meta, v):
+        calls.append({"type": meta.get("type"), "vault": v})
+
+    monkeypatch.setattr(mod, attr, fake)
+
+    J.run_one(path, vault)
+
+    assert len(calls) == 1
+    assert calls[0]["type"] == ptype
+    assert (vault / "_Jarvis/Proposed/Done" / f"{ptype}.md").exists()
+    assert not path.exists()
+
+
+def test_run_one_skips_non_approved(tmp_path, monkeypatch):
+    vault = tmp_path / "vault"
+    (vault / "_Jarvis/Proposed/Done").mkdir(parents=True)
+    (vault / "_Jarvis/Proposed/Failed").mkdir(parents=True)
+    path = _write_pending(vault, "p.md", ptype="task", status="pending")
+
+    called = []
+    monkeypatch.setattr(append, "execute_task", lambda *a, **k: called.append(1))
+
+    J.run_one(path, vault)
+
+    assert called == []
+    assert path.exists()  # untouched
+
+
+def test_run_one_quarantines_on_executor_exception(tmp_path, monkeypatch):
+    vault = tmp_path / "vault"
+    (vault / "_Jarvis/Proposed/Done").mkdir(parents=True)
+    (vault / "_Jarvis/Proposed/Failed").mkdir(parents=True)
+    path = _write_pending(vault, "boom.md", ptype="task")
+
+    def boom(meta, v):
+        raise RuntimeError("kaboom")
+
+    monkeypatch.setattr(append, "execute_task", boom)
+
+    J.run_one(path, vault)
+
+    failed = vault / "_Jarvis/Proposed/Failed" / "boom.md"
+    err = vault / "_Jarvis/Proposed/Failed" / "boom.error.md"
+    assert failed.exists()
+    assert err.exists()
+    assert "kaboom" in err.read_text()
+
+
+def test_run_once_calls_run_one_per_file(tmp_path, monkeypatch):
+    vault = tmp_path / "vault"
+    (vault / "_Jarvis/Proposed/Done").mkdir(parents=True)
+    (vault / "_Jarvis/Proposed/Failed").mkdir(parents=True)
+    _write_pending(vault, "a.md", ptype="task")
+    _write_pending(vault, "b.md", ptype="task")
+
+    seen: list[str] = []
+
+    def fake_run_one(path, v):
+        seen.append(path.name)
+
+    monkeypatch.setattr(J, "run_one", fake_run_one)
+    J.run_once(vault)
+
+    assert sorted(seen) == ["a.md", "b.md"]

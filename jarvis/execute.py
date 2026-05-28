@@ -13,7 +13,6 @@ from jarvis.parser import load_proposal
 
 _Executor = Callable[[dict[str, Any], Path], None]
 
-# Values are (module, attr) so monkeypatching the module attribute is respected.
 _DISPATCH_ATTRS: dict[str, tuple[Any, str]] = {
     "event": (event, "execute"),
     "task": (append, "execute_task"),
@@ -32,6 +31,37 @@ def _get_executor(ptype: str) -> _Executor | None:
     return getattr(mod, attr)
 
 
+def run_one(path: Path, vault: Path) -> None:
+    """Process a single Pending proposal. Moves to Done/ or Failed/ by outcome.
+
+    Caller is responsible for ensuring Done/ and Failed/ exist. Files whose
+    `status:` is not "approved" are left untouched (returning silently).
+    """
+    failed = vault / "_Jarvis/Proposed/Failed"
+    done = vault / "_Jarvis/Proposed/Done"
+
+    if path.name.endswith(".error.md"):
+        return
+    try:
+        meta, _body = load_proposal(path)
+    except Exception as exc:
+        _quarantine(path, failed, exc)
+        return
+    if meta.get("status") != "approved":
+        return
+    ptype = meta.get("type")
+    executor = _get_executor(ptype)
+    if executor is None:
+        _quarantine(path, failed, ValueError(f"unknown proposal type: {ptype!r}"))
+        return
+    try:
+        executor(meta, vault)
+    except Exception as exc:
+        _quarantine(path, failed, exc)
+        return
+    path.rename(done / path.name)
+
+
 def run_once(vault: Path) -> None:
     pending = vault / "_Jarvis/Proposed/Pending"
     done = vault / "_Jarvis/Proposed/Done"
@@ -40,26 +70,7 @@ def run_once(vault: Path) -> None:
     failed.mkdir(parents=True, exist_ok=True)
 
     for path in sorted(pending.glob("*.md")):
-        if path.name.endswith(".error.md"):
-            continue
-        try:
-            meta, _body = load_proposal(path)
-        except Exception as exc:
-            _quarantine(path, failed, exc)
-            continue
-        if meta.get("status") != "approved":
-            continue
-        ptype = meta.get("type")
-        executor = _get_executor(ptype)
-        if executor is None:
-            _quarantine(path, failed, ValueError(f"unknown proposal type: {ptype!r}"))
-            continue
-        try:
-            executor(meta, vault)
-        except Exception as exc:
-            _quarantine(path, failed, exc)
-            continue
-        path.rename(done / path.name)
+        run_one(path, vault)
 
 
 def _quarantine(path: Path, failed_dir: Path, error: Exception) -> None:

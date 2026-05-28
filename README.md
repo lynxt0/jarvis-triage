@@ -32,4 +32,7 @@ bin/jarvis-doctor                # environment healthcheck
 ## Background services
 
 - `systemctl --user status jarvis-capture-url.service` — bookmarklet listener on `127.0.0.1:5577`
-- `crontab -l` — `*/10 * * * *` triage + executor (offset 30s)
+- Triage cadence is owned by `invokerd` (Plan 4a, 2026-05-28). See
+  `~/invoker/etc/cron.toml` → `triage_inbox` job. `bin/jarvis-triage` is now
+  invoked by `invokerd`; `bin/jarvis-execute` is bypassed in the new path —
+  `invokerd` calls `jarvis.execute.run_one` in-process via uv.sources.

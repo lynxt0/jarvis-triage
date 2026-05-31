@@ -7,4 +7,5 @@ ROOT="$(dirname "$SCRIPT_DIR")"
 source "$ROOT/etc/config.sh"
 
 mkdir -p "$JARVIS_MEMORY"
+cd "$ROOT"
 exec "$JARVIS_PYTHON" -m jarvis.distill "$@"

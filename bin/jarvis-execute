@@ -5,4 +5,5 @@ ROOT="$(dirname "$SCRIPT_DIR")"
 # shellcheck disable=SC1091
 source "$ROOT/etc/config.sh"
 mkdir -p "$JARVIS_LOGS" "$JARVIS_RUN"
+cd "$ROOT"
 exec "$JARVIS_PYTHON" -m jarvis.execute "$@"

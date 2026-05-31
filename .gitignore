@@ -8,3 +8,6 @@ logs/
 run/
 *.egg-info/
 etc/crontab.backup-*
+graphify-out/
+docs/superpowers/
+uv.lock

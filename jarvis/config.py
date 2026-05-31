@@ -33,7 +33,14 @@ MEMORY: Path = _env_path("JARVIS_MEMORY", VAULT / "_Jarvis/Memory")
 VAULT_LOGS: Path = VAULT / "_Jarvis/Logs"
 APPROVAL_HISTORY: Path = MEMORY / "approval-history.md"
 TRIAGE_RULES: Path = MEMORY / "triage-rules.md"
+def _default_batch_triage_skill() -> Path:
+    in_repo = ROOT / "skills/jarvis-batch-triage/SKILL.md"
+    if in_repo.exists():
+        return in_repo
+    return _HOME / ".claude/skills/jarvis-batch-triage/SKILL.md"
+
+
 BATCH_TRIAGE_SKILL_FILE: Path = _env_path(
     "JARVIS_BATCH_TRIAGE_SKILL",
-    _HOME / ".claude/skills/jarvis-batch-triage/SKILL.md",
+    _default_batch_triage_skill(),
 )
